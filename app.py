@@ -1,252 +1,407 @@
+
+import os
 import streamlit as st
 import pandas as pd
-import os
 from groq import Groq
 
-# --------------------------------
-# Page Configuration
-# --------------------------------
+
+# ==========================================
+# 1. STREAMLIT PAGE CONFIGURATION
+# ==========================================
+
 st.set_page_config(
-    page_title="AI Feature Selection",
+    page_title="AI-Powered Feature Selection",
     page_icon="🤖",
     layout="wide"
 )
 
-# --------------------------------
-# Groq API Configuration
-# --------------------------------
-from groq import Groq
-import pandas as pd
 
-with open("ss.streamlit", "r") as file:
-    API_KEY = file.read().strip()
+# ==========================================
+# 2. APPLICATION TITLE
+# ==========================================
 
-client = Groq(api_key=API_KEY)
-client = Groq(api_key=API_KEY)
+st.title("🤖 AI-Powered Feature Selection Using LLM")
 
-
-# --------------------------------
-# Load CSV Dataset
-# --------------------------------
-def load_csv_as_text(uploaded_file, max_rows=50):
-
-    df = pd.read_csv(uploaded_file)
-
-    sample = df.head(max_rows)
-
-    csv_text = sample.to_csv(index=False)
-
-    return df, csv_text
+st.write(
+    "Upload your dataset and provide a Machine Learning problem statement. "
+    "The AI assistant will analyze your dataset and suggest relevant features."
+)
 
 
-# --------------------------------
-# Build Analysis Prompt
-# --------------------------------
-def build_analysis_prompt(csv_text, problem_statement, df):
+# ==========================================
+# 3. GROQ API CONFIGURATION
+# ==========================================
+
+@st.cache_resource
+def get_groq_client():
+
+    if "GROQ_API_KEY" in st.secrets:
+        api_key = st.secrets["GROQ_API_KEY"]
+
+    else:
+        key_path = Path(__file__).parent / "ss.streamlit"
+
+        if not key_path.exists():
+            raise FileNotFoundError(
+                "Groq API key was not configured."
+            )
+
+        api_key = key_path.read_text(
+            encoding="utf-8"
+        ).strip()
+
+    if not api_key:
+        raise ValueError("Groq API key is empty.")
+
+    return Groq(api_key=api_key)
+
+
+
+# ==========================================
+# 4. BUILD ANALYSIS PROMPT
+# ==========================================
+
+def build_analysis_prompt(df, problem_statement):
 
     columns = list(df.columns)
 
-    schema = pd.DataFrame({
-        "Column": df.columns,
-        "Data Type": df.dtypes.astype(str).values,
-        "Missing Values (%)": (
-            df.isnull().mean().values * 100
-        ).round(2)
-    }).to_string(index=False)
+    data_types = df.dtypes.astype(str).to_dict()
 
-    return f"""
-You are an expert Data Scientist and Machine Learning Engineer.
+    missing_values = df.isnull().sum().to_dict()
 
-Your task is to analyze the uploaded dataset and identify
-the most relevant features for Machine Learning model building.
+    missing_percentage = (
+        df.isnull().mean().mul(100).round(2).to_dict()
+    )
 
-PROBLEM STATEMENT:
+    sample_data = df.head(20).to_csv(index=False)
+
+    prompt = f"""
+You are an experienced Machine Learning engineer
+and feature selection expert.
+
+Analyze the dataset based on the given Machine Learning
+problem statement.
+
+MACHINE LEARNING PROBLEM:
 {problem_statement}
 
-DATASET COLUMNS:
+DATASET INFORMATION:
+
+Number of rows: {df.shape[0]}
+
+Number of columns: {df.shape[1]}
+
+Column names:
 {columns}
 
-DATASET INFORMATION:
-{schema}
+Data types:
+{data_types}
 
-DATASET SAMPLE (First 50 Rows):
-{csv_text}
+Missing values:
+{missing_values}
 
-Perform the following analysis:
+Missing value percentage:
+{missing_percentage}
 
-1. Identify the target variable (column to predict).
-2. Identify the relevant input features.
-3. Assign each input feature a relevance score from 0-100.
-4. Explain why each feature is important.
-5. Identify irrelevant or unnecessary features.
-6. Identify possible data leakage features.
-7. Recommend the best input features.
-8. Identify the ML problem type:
+SAMPLE DATA:
+{sample_data}
+
+YOUR TASKS:
+
+1. Identify the most suitable target variable.
+   Explain why you selected it.
+
+2. Identify the Machine Learning problem type:
    Classification or Regression.
+   Explain your decision.
 
-SCORING GUIDELINES:
-80-100: Highly relevant
-60-79: Moderately relevant
-40-59: Less relevant
-0-39: Low relevance
+3. Analyze every column and assign a feature relevance
+   score between 0 and 100.
 
-IMPORTANT RULES:
-- Use only the available dataset columns.
-- Never include the target variable in input features.
-- Do not invent column names.
-- Identify ID and duplicate columns.
-- Do not assume feature importance without evidence.
-- Mention uncertainty if the target is unclear.
-- Scores are estimated based on the problem statement
-  and sample data, not actual model performance.
-- Explain possible data leakage carefully.
+4. Classify each column into:
+   - Highly relevant features
+   - Moderately relevant features
+   - Low relevance features
+   - Irrelevant features
 
-EXPECTED OUTPUT:
+5. Explain why each selected feature is useful
+   for the given problem.
 
-1. Target Variable
-2. ML Problem Type
-3. Input Features with Relevance Scores and Reasons
-4. Irrelevant Features
-5. Possible Data Leakage Features
-6. Final Recommended Feature List
+6. Identify possible data leakage columns.
+   Explain why they may cause leakage.
 
-Present the feature analysis in a clear table.
+7. Identify columns that should be removed,
+   such as IDs, duplicate information, or irrelevant columns.
 
-Keep the response professional, accurate and concise.
+8. Provide the final recommended feature list.
+
+9. Explain the recommended feature selection approach.
+
+10. Suggest suitable Machine Learning algorithms
+    for this problem.
+
+IMPORTANT INSTRUCTIONS:
+
+- Consider the problem statement carefully.
+- Do not assume that every column is useful.
+- Do not automatically select an ID column as a feature.
+- Do not confuse correlation with causation.
+- Do not claim that the scores are actual statistical
+  feature importance values.
+- Scores must be treated as AI-generated estimates.
+- If the target variable cannot be identified confidently,
+  clearly explain the uncertainty.
+- Do not include the target variable in the input features.
+- Do not recommend data leakage columns as predictors.
+- Give the explanation in simple professional language.
+
+OUTPUT FORMAT:
+
+# 1. Problem Understanding
+
+# 2. Target Variable Identification
+
+# 3. Machine Learning Problem Type
+
+# 4. Feature Relevance Analysis
+
+Provide a table with:
+Column Name | Relevance Score | Category | Reason
+
+# 5. Highly Relevant Features
+
+# 6. Moderately Relevant Features
+
+# 7. Low Relevance and Irrelevant Features
+
+# 8. Possible Data Leakage
+
+# 9. Final Recommended Feature List
+
+# 10. Recommended Machine Learning Algorithms
+
+# 11. Final Conclusion
 """
 
+    return prompt
 
-# --------------------------------
-# Generate Analysis Using Groq
-# --------------------------------
-def analyze_data(csv_text, problem_statement, df):
+
+# ==========================================
+# 5. AI FEATURE ANALYSIS FUNCTION
+# ==========================================
+
+def analyze_data(df, problem_statement):
+
+    client = get_groq_client()
 
     prompt = build_analysis_prompt(
-        csv_text,
-        problem_statement,
-        df
+        df,
+        problem_statement
     )
 
     response = client.chat.completions.create(
         model="openai/gpt-oss-120b",
         messages=[
             {
+                "role": "system",
+                "content": (
+                    "You are a professional Machine Learning "
+                    "and feature selection expert. "
+                    "Analyze datasets carefully and provide "
+                    "accurate, structured explanations."
+                )
+            },
+            {
                 "role": "user",
                 "content": prompt
             }
         ],
-        temperature=0.2
+        temperature=0.2,
+        max_completion_tokens=5000
     )
 
     return response.choices[0].message.content
 
 
-# --------------------------------
-# Streamlit Application UI
-# --------------------------------
+# ==========================================
+# 6. UPLOAD DATASET
+# ==========================================
 
-st.title("🤖 AI-Powered Feature Selection")
-st.write(
-    "Identify the target variable and important input "
-    "features using Generative AI."
-)
-
-st.divider()
-
-# Dataset Upload
-st.subheader("1. Upload Dataset")
+st.header("📂 Upload Your Dataset")
 
 uploaded_file = st.file_uploader(
     "Upload your CSV file",
     type=["csv"]
 )
 
+
 if uploaded_file is not None:
 
     try:
-        df, csv_text = load_csv_as_text(uploaded_file)
 
-        st.success("Dataset uploaded successfully!")
+        df = pd.read_csv(uploaded_file)
 
-        # Dataset Overview
-        st.subheader("2. Dataset Overview")
+        if df.empty:
 
-        col1, col2, col3 = st.columns(3)
+            st.error("The uploaded CSV file is empty.")
 
-        col1.metric("Total Rows", df.shape[0])
-        col2.metric("Total Columns", df.shape[1])
-        col3.metric("Missing Values", int(df.isnull().sum().sum()))
+        elif len(df.columns) < 2:
 
-        with st.expander("View Dataset Preview"):
-            st.dataframe(df.head(10), use_container_width=True)
+            st.error(
+                "Your dataset must contain at least two columns."
+            )
 
-        # Problem Statement
-        st.subheader("3. Enter Problem Statement")
+        else:
 
-        problem_statement = st.text_area(
-            "Describe your Machine Learning problem:",
-            placeholder=(
-                "Example: Predict whether a financial "
-                "transaction is fraudulent or legitimate."
-            ),
-            height=120
-        )
+            st.success("Dataset uploaded successfully!")
 
-        # Analysis Button
-        if st.button("🚀 Analyze Features", type="primary"):
+            # ----------------------------------
+            # DATASET OVERVIEW
+            # ----------------------------------
 
-            if not problem_statement.strip():
+            st.subheader("📊 Dataset Overview")
 
-                st.warning("Please enter a problem statement.")
+            col1, col2, col3 = st.columns(3)
 
-            else:
+            col1.metric(
+                "Total Rows",
+                df.shape[0]
+            )
 
-                with st.spinner(
-                    "Analyzing dataset and identifying important features..."
-                ):
+            col2.metric(
+                "Total Columns",
+                df.shape[1]
+            )
+
+            col3.metric(
+                "Missing Values",
+                int(df.isnull().sum().sum())
+            )
+
+            # ----------------------------------
+            # DATASET PREVIEW
+            # ----------------------------------
+
+            st.subheader("Dataset Preview")
+
+            st.dataframe(
+                df.head(10),
+                use_container_width=True
+            )
+
+            # ----------------------------------
+            # DATASET INFORMATION
+            # ----------------------------------
+
+            with st.expander("View Dataset Information"):
+
+                info_df = pd.DataFrame({
+                    "Column": df.columns,
+                    "Data Type": df.dtypes.astype(str).values,
+                    "Missing Values": df.isnull().sum().values,
+                    "Missing Percentage": (
+                        df.isnull().mean()
+                        .mul(100)
+                        .round(2)
+                        .values
+                    )
+                })
+
+                st.dataframe(
+                    info_df,
+                    use_container_width=True
+                )
+
+            # ----------------------------------
+            # MACHINE LEARNING PROBLEM
+            # ----------------------------------
+
+            st.header("🎯 Machine Learning Problem")
+
+            problem_statement = st.text_area(
+                "Enter your problem statement",
+                placeholder=(
+                    "Example: Predict whether a banking "
+                    "transaction is fraudulent."
+                ),
+                height=120
+            )
+
+            # ----------------------------------
+            # ANALYZE FEATURES
+            # ----------------------------------
+
+            if st.button(
+                "🚀 Analyze Features",
+                type="primary",
+                use_container_width=True
+            ):
+
+                if not problem_statement.strip():
+
+                    st.warning(
+                        "Please enter a Machine Learning problem statement."
+                    )
+
+                else:
 
                     try:
 
-                        result = analyze_data(
-                            csv_text,
-                            problem_statement,
-                            df
-                        )
+                        with st.spinner(
+                            "AI is analyzing your dataset. Please wait..."
+                        ):
 
-                        st.session_state["analysis_result"] = result
+                            result = analyze_data(
+                                df,
+                                problem_statement
+                            )
+
+                            st.session_state["analysis_result"] = result
 
                     except Exception as e:
 
-                        st.error(f"Analysis failed: {str(e)}")
+                        st.error(
+                            f"Analysis failed: {str(e)}"
+                        )
 
-        # Display Analysis
-        if "analysis_result" in st.session_state:
+            # ----------------------------------
+            # DISPLAY ANALYSIS RESULTS
+            # ----------------------------------
 
-            st.divider()
+            if "analysis_result" in st.session_state:
 
-            st.subheader("4. Feature Selection Results")
+                st.header("📌 Feature Selection Results")
 
-            st.markdown(
-                st.session_state["analysis_result"]
-            )
+                result = st.session_state["analysis_result"]
 
-            st.download_button(
-                label="Download Analysis Report",
-                data=st.session_state["analysis_result"],
-                file_name="feature_selection_report.txt",
-                mime="text/plain"
-            )
+                st.markdown(result)
+
+                # ----------------------------------
+                # DOWNLOAD REPORT
+                # ----------------------------------
+
+                st.download_button(
+                    label="⬇️ Download Analysis Report",
+                    data=result,
+                    file_name="feature_selection_report.txt",
+                    mime="text/plain",
+                    use_container_width=True
+                )
 
     except Exception as e:
 
-        st.error(f"Unable to read CSV file: {str(e)}")
+        st.error(
+            f"Unable to process the uploaded CSV file: {str(e)}"
+        )
 
-else:
 
-    st.info("Please upload a CSV file to get started.")
+# ==========================================
+# 7. FOOTER
+# ==========================================
 
 st.divider()
 
 st.caption(
-    "Powered by Streamlit, Groq and Generative AI"
+    "AI-Powered Feature Selection Using LLM | "
+    "Built with Python, Streamlit, Groq and Machine Learning"
 )
